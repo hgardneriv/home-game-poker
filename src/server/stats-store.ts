@@ -2,10 +2,19 @@ import { Redis } from '@upstash/redis';
 import { redisCreds } from './kv';
 
 /**
- * House-wide stats — no TTL. Game keys expire in 24h; these must outlive a
+ * House-wide stats — leaderboard hashes (`stats:house`, `stats:player:*`,
+ * `stats:bot:*`) have no TTL. Game keys expire in 24h; hashes must outlive a
  * night so leaderboards accumulate. Same Redis as the table; MemoryKV games
  * use an in-process map (tests + local without creds).
+ *
+ * Fingerprint keys (`stats:seen:*`) are SET NX EX so retries do not
+ * double-count. 48h is enough: a retry cannot arrive after the 24h game-key
+ * TTL. Existing `stats:seen:*` keys without a TTL stay until a one-time
+ * EXPIRE (run separately — the app does not SCAN-delete production keys).
  */
+
+/** Dedupe fingerprints (`stats:seen:*`). Game keys expire in 24h; 48h covers any retry. */
+export const SEEN_TTL_SECONDS = 48 * 60 * 60;
 
 export interface StatsKV {
   incrBy(key: string, field: string, n: number): Promise<void>;
@@ -13,8 +22,8 @@ export interface StatsKV {
   hgetall(key: string): Promise<Record<string, string>>;
   sadd(key: string, member: string): Promise<void>;
   smembers(key: string): Promise<string[]>;
-  /** true when the key was absent and is now set. */
-  setnx(key: string, value: string): Promise<boolean>;
+  /** true when the key was absent and is now set (SET NX EX). */
+  setnx(key: string, value: string, ttlSec: number): Promise<boolean>;
 }
 
 /**
@@ -49,7 +58,7 @@ export function setnxSucceeded(result: unknown): boolean {
 class MemoryStatsKV implements StatsKV {
   private hashes = new Map<string, Record<string, string>>();
   private sets = new Map<string, Set<string>>();
-  private strings = new Map<string, string>();
+  private strings = new Map<string, { value: string; exp: number }>();
 
   async incrBy(key: string, field: string, n: number) {
     if (n === 0) return;
@@ -78,9 +87,10 @@ class MemoryStatsKV implements StatsKV {
     return [...(this.sets.get(key) ?? [])];
   }
 
-  async setnx(key: string, value: string) {
-    if (this.strings.has(key)) return false;
-    this.strings.set(key, value);
+  async setnx(key: string, value: string, ttlSec: number) {
+    const existing = this.strings.get(key);
+    if (existing && Date.now() < existing.exp) return false;
+    this.strings.set(key, { value, exp: Date.now() + ttlSec * 1000 });
     return true;
   }
 }
@@ -92,7 +102,7 @@ export interface StatsRedis {
   hgetall(key: string): Promise<unknown>;
   sadd(key: string, member: string): Promise<unknown>;
   smembers(key: string): Promise<unknown>;
-  set(key: string, value: string, opts: { nx: true }): Promise<unknown>;
+  set(key: string, value: string, opts: { nx: true; ex: number }): Promise<unknown>;
 }
 
 class RedisStatsKV implements StatsKV {
@@ -121,8 +131,8 @@ class RedisStatsKV implements StatsKV {
     return (Array.isArray(members) ? members : []).map(String);
   }
 
-  async setnx(key: string, value: string) {
-    return setnxSucceeded(await this.redis.set(key, value, { nx: true }));
+  async setnx(key: string, value: string, ttlSec: number) {
+    return setnxSucceeded(await this.redis.set(key, value, { nx: true, ex: ttlSec }));
   }
 }
 
