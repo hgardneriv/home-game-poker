@@ -118,9 +118,11 @@ Not in Redis: the seat cookie `hg_{gameId}` (HMAC, `src/server/identity.ts`) and
 
 ## Fallback, only if the switch is refused
 
-Do not do this when change-plan returns `OK`. Do it only when the dashboard or change-plan refuses Free. Keep the paid database until the app is on the new one and a table plus `/stats` look right. Then delete the paid store.
+Do not do this when change-plan returns `OK`. Do it only when the dashboard or change-plan refuses Free.
 
-1. **Back up first.** In the Upstash console (Vercel store → provider dashboard): database → **Backups** → **Backup & Export** → **Backup**. Or **Export**, then **Download** the RDB when the row finishes. Backup does not block `GET`/`SET`. It does block another backup, a plan change, and a transfer while it runs ([Backup/Restore](https://upstash.com/docs/redis/features/backup)).
+A backup taken while production is still writing is not the cutover copy. Upstash backup does not block `GET`/`SET` ([Backup/Restore](https://upstash.com/docs/redis/features/backup)), so hands and `stats:*` saved after that snapshot exist only on the paid database. Deleting the paid store then drops them. The copy you cut over from has to be taken after those writers have stopped, and the paid database stays until that copy is what production is reading.
+
+1. **Quiesce, then take the cutover copy.** Finish or leave any live table so nothing is sweeping, writing a hand, or persisting stats. An open page still polls `g:{id}:v`, and that poll is a read. A due bot, timeout, or rebuy is a write. Wait until no game has one due. Then back up (console: database → **Backups** → **Backup & Export** → **Backup**, or **Export** and **Download** the RDB). Another backup, a plan change, and a transfer are blocked while it runs. The same pause applies to the key copy in step 4. An earlier backup taken while people were playing is only a head start. Do not cut over from it.
 
    With an Upstash API key for the account that owns the database:
 
@@ -156,8 +158,8 @@ Do not do this when change-plan returns `OK`. Do it only when the dashboard or c
        dst.restore(key, 0 if pttl < 0 else pttl, payload, replace=True)
    ```
 
-   [`SCAN`](https://upstash.com/docs/redis/commands/generic/scan) returns every key that exists for the whole walk at least once. Keys added during the walk can be missed, and a key can appear twice (`REPLACE` makes that safe). Run it with nobody at a table, then run it again. Check key count and `HGETALL stats:house` on both sides before cutting over.
+   [`SCAN`](https://upstash.com/docs/redis/commands/generic/scan) returns every key that exists for the whole walk at least once. Keys written during the walk can be missed, and a key can appear twice (`REPLACE` makes that safe). Run this only while the paid database is quiescent, then run it once more. If the second pass copies anything, the first walk missed a write. Stay quiet and run it again.
 
-5. **Point production at the new database.** Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` to the new store. Redeploy. Vercel does not update an existing deployment when env vars change. Confirm a table and `/stats`. Only then delete `home-game-poker-redis`.
+5. **Check, then point production at the new database.** Stay quiet from the cutover copy until this step is done. `DBSIZE` and `HGETALL stats:house` on the free database must match the paid database, and so must any `g:{id}:s` for a table that should still exist. If they differ, copy again before changing env. Then set `KV_REST_API_URL` and `KV_REST_API_TOKEN` to the new store and redeploy. Vercel does not update an existing deployment when env vars change, and an old instance can still write to the paid database during the rollout. Wait until the new deployment is the only one serving, then compare `stats:house` again. A hand or stat that landed on the paid database in that window is missing on the free one. Copy that difference before anyone plays. Once a hand has been saved on the free database, do not `RESTORE` from the paid database. `REPLACE` would overwrite it. Confirm `/stats` against the paid database. Only then delete `home-game-poker-redis`.
 
 If the backup is larger than 262,144,000 bytes, do not import it onto Free. Writes fail with `ERR DB capacity quota exceeded` once the cap is hit, and the free database would be missing the keys that did not land. Today’s measured size is not in that range.
