@@ -148,17 +148,20 @@ A backup taken while production is still writing is not the cutover copy. Upstas
 
    src = redis.from_url(os.environ["SRC_URL"])
    dst = redis.from_url(os.environ["DST_URL"])
+   changed = 0
    for key in src.scan_iter(count=200):
        pttl = src.pttl(key)
        if pttl == -2:
            continue
        payload = src.dump(key)
-       if payload is None:
+       if payload is None or dst.dump(key) == payload:
            continue
        dst.restore(key, 0 if pttl < 0 else pttl, payload, replace=True)
+       changed += 1
+   print(changed)
    ```
 
-   [`SCAN`](https://upstash.com/docs/redis/commands/generic/scan) returns every key that exists for the whole walk at least once. Keys written during the walk can be missed, and a key can appear twice (`REPLACE` makes that safe). Run this only while the paid database is quiescent, then run it once more. If the second pass copies anything, the first walk missed a write. Stay quiet and run it again.
+   [`SCAN`](https://upstash.com/docs/redis/commands/generic/scan) returns every key that exists for the whole walk at least once. Keys written during the walk can be missed, and a key can appear twice. `changed` counts keys whose `DUMP` differed. An unchanged key is not restored, and a TTL counting down is not a difference. Run it while the paid database is quiescent. The first walk prints the number of keys copied onto an empty database. Walk again. Stop when a walk prints `0`. A later walk that still prints above `0` means a writer is still active, or the previous walk missed a key. Stop the writer, then walk once more. Do not keep walking a live table.
 
 5. **Check, then point production at the new database.** Stay quiet from the cutover copy until this step is done. `DBSIZE` and `HGETALL stats:house` on the free database must match the paid database, and so must any `g:{id}:s` for a table that should still exist. If they differ, copy again before changing env. Then set `KV_REST_API_URL` and `KV_REST_API_TOKEN` to the new store and redeploy. Vercel does not update an existing deployment when env vars change, and an old instance can still write to the paid database during the rollout. Wait until the new deployment is the only one serving, then compare `stats:house` again. A hand or stat that landed on the paid database in that window is missing on the free one. Copy that difference before anyone plays. Once a hand has been saved on the free database, do not `RESTORE` from the paid database. `REPLACE` would overwrite it. Confirm `/stats` against the paid database. Only then delete `home-game-poker-redis`.
 
