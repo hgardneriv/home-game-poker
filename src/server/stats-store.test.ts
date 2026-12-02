@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createMemoryStatsKV,
   createRedisStatsKV,
   normalizeHgetall,
+  SEEN_TTL_SECONDS,
   setStatsKVForTests,
   setnxSucceeded,
   type StatsRedis,
@@ -81,6 +83,62 @@ function flatHgetallRedis(): StatsRedis {
   };
 }
 
+function recordingRedis(): { redis: StatsRedis; sets: { key: string; opts: { nx: true; ex: number } }[] } {
+  const hashes = new Map<string, Record<string, string>>();
+  const sets = new Map<string, Set<string>>();
+  const strings = new Map<string, string>();
+  const setCalls: { key: string; opts: { nx: true; ex: number } }[] = [];
+  return {
+    sets: setCalls,
+    redis: {
+      async hincrby(key, field, n) {
+        const hash = hashes.get(key) ?? {};
+        hash[field] = String((Number(hash[field] ?? 0) || 0) + n);
+        hashes.set(key, hash);
+      },
+      async hset(key, fields) {
+        const hash = hashes.get(key) ?? {};
+        Object.assign(hash, fields);
+        hashes.set(key, hash);
+      },
+      async hgetall(key) {
+        const hash = hashes.get(key) ?? {};
+        return Object.entries(hash).flat();
+      },
+      async sadd(key, member) {
+        const set = sets.get(key) ?? new Set();
+        set.add(member);
+        sets.set(key, set);
+      },
+      async smembers(key) {
+        return [...(sets.get(key) ?? [])];
+      },
+      async set(key, value, opts) {
+        setCalls.push({ key, opts });
+        if (opts.nx && strings.has(key)) return null;
+        strings.set(key, value);
+        return 'OK';
+      },
+    },
+  };
+}
+
+const callDelta = (): StatsDelta => ({
+  gameId: 'ttl-game',
+  calls: [{ playerId: 'u_x', name: 'Harry', isBot: false, seq: 1, at: 1 }],
+});
+
+const retriedDelta = (): StatsDelta => ({
+  gameId: 'ttl-game',
+  calls: [{ playerId: 'u_x', name: 'Harry', isBot: false, seq: 1, at: 1 }],
+  hand: {
+    fingerprint: 'h:ttl-game:1:board:Harry',
+    cardsDealt: 4,
+    cardsPlayed: 4,
+    actors: [{ id: 'u_x', name: 'Harry', isBot: false, won: true, folded: false, net: 6 }],
+  },
+});
+
 describe('Redis stats through a flat HGETALL (the production bug)', () => {
   beforeEach(() => {
     setStatsKVForTests(undefined);
@@ -113,5 +171,51 @@ describe('Redis stats through a flat HGETALL (the production bug)', () => {
       expect.objectContaining({ id: 'Harry', name: 'Harry', handsDealt: 1, calls: 1, money: 6 }),
     ]);
     expect(snap.bots[0]).toMatchObject({ name: 'Lucky Lou', calls: 0, handsFolded: 1 });
+  });
+});
+
+describe('setnx TTL', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('MemoryStatsKV honors SET NX expiry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const kv = createMemoryStatsKV();
+    expect(await kv.setnx('stats:seen:c:1', '1', SEEN_TTL_SECONDS)).toBe(true);
+    expect(await kv.setnx('stats:seen:c:1', '1', SEEN_TTL_SECONDS)).toBe(false);
+    vi.setSystemTime(1_000_000 + SEEN_TTL_SECONDS * 1000 - 1);
+    expect(await kv.setnx('stats:seen:c:1', '1', SEEN_TTL_SECONDS)).toBe(false);
+    vi.setSystemTime(1_000_000 + SEEN_TTL_SECONDS * 1000);
+    expect(await kv.setnx('stats:seen:c:1', '1', SEEN_TTL_SECONDS)).toBe(true);
+  });
+
+  it('Redis SET NX includes EX at the 48h fingerprint TTL', async () => {
+    const { redis, sets } = recordingRedis();
+    const kv = createRedisStatsKV(redis);
+    await persistStatsDeltas([callDelta()], kv);
+    expect(sets).toEqual([
+      { key: 'stats:seen:c:ttl-game:1:1:u_x', opts: { nx: true, ex: SEEN_TTL_SECONDS } },
+    ]);
+    expect(SEEN_TTL_SECONDS).toBe(48 * 60 * 60);
+  });
+
+  it('persist still dedupes a retried call and hand', async () => {
+    const { redis, sets } = recordingRedis();
+    const kv = createRedisStatsKV(redis);
+    await persistStatsDeltas([retriedDelta()], kv);
+    await persistStatsDeltas([retriedDelta()], kv);
+    const snap = await readStatsSnapshot(kv);
+    expect(snap.house.handsPlayed).toBe(1);
+    expect(snap.players).toEqual([
+      expect.objectContaining({ id: 'Harry', name: 'Harry', calls: 1, handsDealt: 1, money: 6 }),
+    ]);
+    expect(sets).toEqual([
+      { key: 'stats:seen:c:ttl-game:1:1:u_x', opts: { nx: true, ex: SEEN_TTL_SECONDS } },
+      { key: 'stats:seen:h:ttl-game:1:board:Harry', opts: { nx: true, ex: SEEN_TTL_SECONDS } },
+      { key: 'stats:seen:c:ttl-game:1:1:u_x', opts: { nx: true, ex: SEEN_TTL_SECONDS } },
+      { key: 'stats:seen:h:ttl-game:1:board:Harry', opts: { nx: true, ex: SEEN_TTL_SECONDS } },
+    ]);
   });
 });

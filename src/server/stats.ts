@@ -9,7 +9,7 @@ import {
   type HandKind,
 } from '@/engine/hand-category';
 import type { GameEvent, GameState, HandState } from '@/engine/types';
-import { getStatsKV, type StatsKV } from './stats-store';
+import { getStatsKV, SEEN_TTL_SECONDS, type StatsKV } from './stats-store';
 
 /** Public leaderboard length. */
 export const LEADERBOARD_CAP = 15;
@@ -320,7 +320,7 @@ async function bumpActor(
 async function persistCalls(kv: StatsKV, delta: StatsDelta): Promise<void> {
   for (const call of delta.calls) {
     const fp = `c:${delta.gameId}:${call.seq}:${call.at}:${call.playerId}`;
-    if (!(await kv.setnx(seenKey(fp), '1'))) continue;
+    if (!(await kv.setnx(seenKey(fp), '1', SEEN_TTL_SECONDS))) continue;
     await bumpActor(kv, call, { calls: 1 });
   }
 }
@@ -328,7 +328,7 @@ async function persistCalls(kv: StatsKV, delta: StatsDelta): Promise<void> {
 async function persistHand(kv: StatsKV, delta: StatsDelta): Promise<void> {
   const hand = delta.hand;
   if (!hand) return;
-  if (!(await kv.setnx(seenKey(hand.fingerprint), '1'))) return;
+  if (!(await kv.setnx(seenKey(hand.fingerprint), '1', SEEN_TTL_SECONDS))) return;
   await kv.incrBy(HOUSE_KEY, 'handsPlayed', 1);
   await kv.incrBy(HOUSE_KEY, 'cardsDealt', hand.cardsDealt);
   await kv.incrBy(HOUSE_KEY, 'cardsPlayed', hand.cardsPlayed);
@@ -352,7 +352,7 @@ async function persistHand(kv: StatsKV, delta: StatsDelta): Promise<void> {
 async function persistGameEnd(kv: StatsKV, delta: StatsDelta): Promise<void> {
   const end = delta.gameEnd;
   if (!end) return;
-  if (!(await kv.setnx(seenKey(end.fingerprint), '1'))) return;
+  if (!(await kv.setnx(seenKey(end.fingerprint), '1', SEEN_TTL_SECONDS))) return;
   const winner = end.winnerId ? end.players.find((p) => p.id === end.winnerId) : undefined;
   for (const p of end.players) {
     if (!p.hasPlayed) continue;
