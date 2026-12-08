@@ -93,6 +93,16 @@ test('guest leave shows the farewell; host end shows standings', async ({ browse
   await page.getByRole('button', { name: /End game/i }).click();
   await page.getByRole('button', { name: /Really end the game/i }).click();
   await expect(page.getByText('The host ended the game')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Play again/i })).toBeVisible();
+  await expect(page.getByText(/Same table with the same players — not a new night/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: /Start a new table/i })).toBeVisible();
+
+  await page.getByRole('link', { name: /Start a new table/i }).click();
+  await expect(page).toHaveURL(/\?fresh=1/);
+  await expect(page.getByRole('heading', { name: 'Poker Party' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Host a game/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Play now/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Return to table/i })).toHaveCount(0);
 
   await guestContext.close();
 });

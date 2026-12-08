@@ -115,14 +115,14 @@ export async function nativeTurnHaptic(): Promise<void> {
 }
 
 /**
- * Leave an in-app page (privacy, etc.) and land on `/`.
+ * Leave an in-app page (privacy, game-over, etc.) and land on `path`.
  * Next.js `<Link href="/">` is a client-side soft nav — on the iPhone
  * WKWebView that often does nothing, especially when the control sits
  * under the status bar. A full assign always unloads the page.
  */
-export function leaveToAppHome(): void {
+export function leaveToAppHome(path = '/'): void {
   if (typeof window === 'undefined') return;
-  window.location.assign('/');
+  window.location.assign(path);
 }
 
 /** Hex APNs token from Capacitor — same check the register route uses. */

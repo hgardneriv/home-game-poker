@@ -14,6 +14,7 @@ import {
   reportNativeForeground,
   resetNativePushForTests,
 } from './native';
+import { NEW_TABLE_HREF } from '@/components/game-over';
 
 const share = vi.fn();
 const addListener = vi.fn();
@@ -146,6 +147,13 @@ describe('native bridges (web / node)', () => {
     vi.stubGlobal('window', { location: { assign } });
     leaveToAppHome();
     expect(assign).toHaveBeenCalledWith('/');
+  });
+
+  it('leaveToAppHome can land on the new-table create flow', () => {
+    const assign = vi.fn();
+    vi.stubGlobal('window', { location: { assign } });
+    leaveToAppHome(NEW_TABLE_HREF);
+    expect(assign).toHaveBeenCalledWith(NEW_TABLE_HREF);
   });
 });
 

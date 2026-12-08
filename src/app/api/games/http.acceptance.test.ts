@@ -488,6 +488,16 @@ describe('POST /api/games/:id/action', () => {
       ctx(gameId!)
     );
 
+    const guestAgain = await playerAction(
+      jsonReq(`http://localhost/api/games/${gameId}/action`, { move: 'playAgain' }, guestCookie),
+      ctx(gameId!)
+    );
+    expect(guestAgain.status).toBe(400);
+    const guestErr = await readJson(guestAgain);
+    expect(guestErr).toMatchObject({
+      error: { code: 'illegal-move', message: 'Only players at the table can rematch' },
+    });
+
     const again = await playerAction(
       jsonReq(`http://localhost/api/games/${gameId}/action`, { move: 'playAgain' }, cookie),
       ctx(gameId!)
