@@ -4,13 +4,14 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRememberedName } from '@/hooks/useRememberedName';
 import { useLastGameId } from '@/hooks/lastGame';
+import { shouldResumeLastTable } from './game-over';
 
-export function CreateGame() {
+export function CreateGame({ startFresh = false }: { startFresh?: boolean }) {
   const router = useRouter();
   const lastGameId = useLastGameId();
   const [name, setName] = useRememberedName();
   const [mode, setMode] = useState<'quick' | 'friends'>('quick');
-  const [startingFresh, setStartingFresh] = useState(false);
+  const [startingFresh, setStartingFresh] = useState(startFresh);
   // Numeric fields stay as raw strings while editing (so the field can be
   // emptied on mobile); they're parsed with defaults on submit.
   const [stack, setStack] = useState('20');
@@ -72,8 +73,9 @@ export function CreateGame() {
 
   // Play now always creates a new table. After force-quit the cookie test is
   // "return to the last table", not another create (which also burns the
-  // hourly create budget).
-  if (lastGameId && !startingFresh) {
+  // hourly create budget). `/?fresh=1` (game-over escape hatch) shows this
+  // form even if a last table is still remembered.
+  if (shouldResumeLastTable(lastGameId, startingFresh)) {
     return (
       <button
         type="button"

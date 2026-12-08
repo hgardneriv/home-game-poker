@@ -23,7 +23,7 @@ export function PrivacyExit() {
       <p className="text-sm opacity-70">
         <button
           type="button"
-          onClick={leaveToAppHome}
+          onClick={() => leaveToAppHome()}
           className="min-h-11 min-w-11 -ml-2 rounded-lg px-2 py-2 text-left underline"
         >
           Close

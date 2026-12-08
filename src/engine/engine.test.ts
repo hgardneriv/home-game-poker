@@ -723,8 +723,16 @@ describe('hosted rematch', () => {
     t.start();
     expectError(t.tryApply({ type: 'playAgain', playerId: 'p0' }), 'bad-phase');
     t.apply({ type: 'endGame', byId: 'p0' });
+    expect(t.state.endedReason).toBe('host');
     t.apply({ type: 'leave', playerId: 'p1' });
-    expectError(t.tryApply({ type: 'playAgain', playerId: 'p1' }), 'illegal-move');
+    const left = t.tryApply({ type: 'playAgain', playerId: 'p1' });
+    expectError(left, 'illegal-move');
+    expect(left.ok).toBe(false);
+    if (!left.ok) expect(left.error.message).toBe('Only players at the table can rematch');
+    // Host-ended rematch rules are unchanged: seated host can still rematch.
+    t.apply({ type: 'playAgain', playerId: 'p0' });
+    expect(t.state.phase).toBe('lobby');
+    expect(t.state.players['p1'].status).toBe('left');
   });
 
   it('Play Now becomes a rematch table only after an invited human is approved', () => {
