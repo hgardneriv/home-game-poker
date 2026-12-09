@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAST_GAME_KEY, clearLastGameId, readLastGameId, writeLastGameId } from './lastGame';
+import { clearLastGameId, readLastGameId, writeLastGameId } from './lastGame';
 
 function mockStorage() {
   const store = new Map<string, string>();
